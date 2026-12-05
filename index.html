@@ -198,8 +198,21 @@ h2{font-size:1.2rem;margin:0 0 .5rem}
 .toast{position:fixed;left:50%;width:max-content;max-width:calc(100vw - 40px);bottom:calc(84px + env(safe-area-inset-bottom));transform:translate(-50%,16px);background:var(--ink);color:#fff;padding:12px 20px;border-radius:12px;font-size:1.05rem;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;max-width:90vw;text-align:center;z-index:60}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 
+/* press feedback: everything you can tap gives a little squeeze */
+.btn,.chip,.seg button,.speak,.cover,.text-btn,.link-btn,.who,.ex-del,.qfront,.tabs button svg{
+  transition:transform .22s cubic-bezier(.34,1.56,.64,1),opacity .15s,background-color .15s,color .15s}
+.pressed,.tabs button.pressed svg{transition-duration:.07s;transition-timing-function:ease-out}
+.btn.pressed,.chip.pressed,.speak.pressed,.ex-del.pressed{transform:scale(.93)}
+.seg button.pressed{transform:scale(.95)}
+.cover.pressed{transform:scale(.96)}
+.qfront.pressed{transform:scale(.97)}
+.tabs button.pressed svg{transform:scale(.8)}
+.tabs button.pressed{color:var(--ink)}
+.text-btn.pressed,.link-btn.pressed,.who.pressed{transform:scale(.94);opacity:.65}
+.row-main.pressed{background:rgba(29,51,84,.07)}
+.btn.primary.pressed,.speak.playing.pressed{filter:brightness(1.25)}
 @media (min-width:600px){ main{padding-top:12px} }
-@media (prefers-reduced-motion:reduce){ *{transition:none!important;animation:none!important} }
+@media (prefers-reduced-motion:reduce){ *{transition:none!important;animation:none!important} .pressed{transform:none!important;opacity:.7} }
 </style>
 </head>
 <body>
@@ -941,6 +954,22 @@ $('#importFile').addEventListener('change',async e=>{
     s.current=state.current||s.current; state=s; save(); quiz=null; renderHeader(); $('#settings').hidden=true; showTab('list'); toast('已经从备份恢复');
   }catch(err){ toast('这个文件不是单词本的备份'); }
 });
+
+/* ---------- press feedback ---------- */
+const PRESSABLE='.btn,.chip,.seg button,.speak,.cover,.text-btn,.link-btn,.who,.ex-del,.tabs button,.qfront,.row-main';
+let pressedEl=null, pressedAt=0;
+document.addEventListener('pointerdown',e=>{
+  const t=e.target.closest&&e.target.closest(PRESSABLE);
+  if(!t||t.disabled) return;
+  pressedEl=t; pressedAt=performance.now(); t.classList.add('pressed');
+},{passive:true});
+function releasePress(){
+  const t=pressedEl; if(!t) return; pressedEl=null;
+  // keep the squeeze visible for at least ~110ms, even on a very quick tap
+  setTimeout(()=>t.classList.remove('pressed'),Math.max(0,110-(performance.now()-pressedAt)));
+}
+document.addEventListener('pointerup',releasePress,{passive:true});
+document.addEventListener('pointercancel',releasePress,{passive:true});
 
 /* ---------- start ---------- */
 (function init(){
