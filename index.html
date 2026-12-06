@@ -277,6 +277,7 @@ h2{font-size:1.2rem;margin:0 0 .5rem}
     </div>
     <div class="sheet-sec">
       <span class="opt-label">资料来源</span>
+      <p class="fine">版本：12月6日 第5版</p>
       <p class="fine">词典：ECDICT（MIT 许可）。美式音标：CMU 发音词典。例句：Tatoeba（CC BY 2.0 FR）。发音：有道词典语音，连不上时用手机自带的朗读。</p>
     </div>
   </div>
@@ -399,37 +400,91 @@ function speakBtn(text,size){
 }
 
 /* ---------- pronunciation ---------- */
-let curAudio=null, curBtn=null;
-function setPlaying(btn,on){ if(curBtn&&curBtn!==btn) curBtn.classList.remove('playing'); if(btn) btn.classList.toggle('playing',on); curBtn=on?btn:null; }
-function stopAll(){ if(curAudio){ curAudio.pause(); curAudio=null; } try{ speechSynthesis.cancel(); }catch(e){} setPlaying(curBtn,false); }
+let curAudio=null, curBtn=null, curUtter=null, playTimer=null, playToken=0, player=null, silentTipShown=false;
+function setPlaying(btn,on){
+  if(curBtn&&curBtn!==btn) curBtn.classList.remove('playing');
+  if(btn) btn.classList.toggle('playing',on);
+  curBtn=on?btn:null;
+  if(!on) clearTimeout(playTimer);
+}
+function synth(){ return ('speechSynthesis' in window)?window.speechSynthesis:null; }
+function stopAll(){
+  playToken++;
+  if(curAudio){ curAudio.pause(); curAudio=null; }
+  const ss=synth(); try{ if(ss&&(ss.speaking||ss.pending)) ss.cancel(); }catch(e){}
+  curUtter=null;
+  setPlaying(curBtn,false);
+}
+const isSentence=t=>/[.?!]["']?$/.test(t.trim())||t.trim().split(/\s+/).length>=4;
+// Recorded audio goes through an <audio> element, which iPhone plays even when the phone is on silent.
+// The phone's own reading voice is only the last resort: iPhone mutes it on silent.
+function youdaoUrls(text){
+  const q=encodeURIComponent(text), type=state.accent==='uk'?1:2;
+  const base='https://dict.youdao.com/dictvoice?audio='+q;
+  return isSentence(text)?[base+'&le=eng',base+'&type='+type]:[base+'&type='+type];
+}
 function speak(text,btn){
+  if(btn&&btn.classList.contains('playing')){ stopAll(); return; }   // tap again to stop
   stopAll();
-  const a=new Audio();
+  const token=playToken;
+  if(!player){ player=new Audio(); player.preload='auto'; }
+  const a=player;           // one element, first played inside the tap, so iPhone lets it retry other sources
   curAudio=a;
-  let settled=false;
-  const fallback=()=>{ if(settled) return; settled=true; clearTimeout(timer); a.pause(); if(curAudio===a) curAudio=null; tts(text,btn); };
-  const timer=setTimeout(fallback,3500);
-  a.addEventListener('playing',()=>{ if(settled&&curAudio!==a){ a.pause(); return; } settled=true; clearTimeout(timer); setPlaying(btn,true); });
-  a.addEventListener('ended',()=>setPlaying(btn,false));
-  a.addEventListener('error',fallback);
-  a.src='https://dict.youdao.com/dictvoice?audio='+encodeURIComponent(text)+'&type='+(state.accent==='uk'?1:2);
+  const urls=youdaoUrls(text);
+  let i=0, attempt=0, failed=0, timer=null;
+  const fail=n=>{ if(token!==playToken||n!==attempt||n===failed) return; failed=n; next(); };   // error + rejected play() can both report one failure
+  function next(){
+    clearTimeout(timer);
+    if(i>=urls.length){ a.onplaying=a.onended=a.onerror=null; if(curAudio===a) curAudio=null; tts(text,btn,true); return; }
+    const n=++attempt;
+    a.onerror=()=>fail(n);
+    a.src=urls[i++];
+    timer=setTimeout(()=>fail(n),isSentence(text)?4500:3500);
+    const p=a.play(); if(p&&p.catch) p.catch(()=>fail(n));
+  }
+  a.onplaying=()=>{ if(token===playToken) clearTimeout(timer); };
+  a.onended=()=>{ if(token===playToken){ curAudio=null; setPlaying(btn,false); } };
   setPlaying(btn,true);
-  const p=a.play(); if(p&&p.catch) p.catch(fallback);
+  next();
 }
-function tts(text,btn){
-  if(!('speechSynthesis' in window)){ setPlaying(btn,false); toast('这台手机暂时读不出来，请检查网络'); return; }
+let VOICES=[];
+function loadVoices(){ const ss=synth(); if(ss) VOICES=ss.getVoices()||[]; }
+if(synth()){ loadVoices(); try{ speechSynthesis.addEventListener('voiceschanged',loadVoices); }catch(e){ speechSynthesis.onvoiceschanged=loadVoices; } }
+function pickVoice(lang){
+  if(!VOICES.length) loadVoices();
+  const same=VOICES.filter(v=>(v.lang||'').replace('_','-')===lang);
+  const pref=lang==='en-GB'?/Daniel|Kate|Serena|Arthur|Martha/i:/Samantha|Ava|Allison|Nicky|Alex|Aaron|Evan|Zoe/i;
+  return same.find(v=>pref.test(v.name)&&/enhanced|premium/i.test(v.name))||same.find(v=>pref.test(v.name))
+    ||same.find(v=>v.localService)||same[0]||VOICES.find(v=>/^en[-_]/i.test(v.lang))||null;
+}
+function tts(text,btn,fromFallback){
+  const ss=synth();
+  if(!ss){ setPlaying(btn,false); toast('这台手机暂时读不出来，请检查网络'); return; }
+  try{ if(navigator.audioSession) navigator.audioSession.type='playback'; }catch(e){}
+  if(fromFallback&&isIOS&&!silentTipShown){ silentTipShown=true; setTimeout(()=>toast('没有声音的话，检查一下静音和音量'),600); }
   const lang=state.accent==='uk'?'en-GB':'en-US';
-  const u=new SpeechSynthesisUtterance(text);
-  u.lang=lang; u.rate=.85;
-  const vs=speechSynthesis.getVoices();
-  const v=vs.find(v=>v.lang===lang)||vs.find(v=>/^en[-_]/i.test(v.lang));
-  if(v) u.voice=v;
-  u.onend=u.onerror=()=>setPlaying(btn,false);
+  const make=()=>{
+    const u=new SpeechSynthesisUtterance(text);
+    u.lang=lang; u.rate=isSentence(text)?.9:.85;
+    if(!isIOS){ const v=pickVoice(lang); if(v) u.voice=v; }   // on iPhone, let the system pick: some listed voices are silent
+    u.onstart=()=>{ u._started=true; };
+    u.onend=u.onerror=()=>{ if(curUtter===u){ curUtter=null; setPlaying(btn,false); } };
+    return u;
+  };
+  const u=make();
+  curUtter=u;                       // keep a reference, or iPhone may drop it halfway
   setPlaying(btn,true);
-  speechSynthesis.cancel(); speechSynthesis.speak(u);
+  clearTimeout(playTimer);
+  playTimer=setTimeout(()=>{ if(curUtter) { curUtter=null; setPlaying(btn,false); } },2500+text.length*110);   // in case 'end' never arrives
+  try{
+    if(ss.speaking||ss.pending) ss.cancel();
+    ss.speak(u); if(ss.paused) ss.resume();
+    // iPhone sometimes swallows a speak() that follows cancel(); if nothing started, try once more
+    setTimeout(()=>{
+      if(curUtter===u&&!u._started){ const u2=make(); curUtter=u2; try{ ss.cancel(); ss.speak(u2); }catch(e){} }
+    },900);
+  }catch(e){ setPlaying(btn,false); toast('这台手机暂时读不出来'); }
 }
-// iOS needs one user tap before speech works
-document.addEventListener('pointerdown',function unlock(){ try{ const u=new SpeechSynthesisUtterance(''); u.volume=0; speechSynthesis.speak(u); }catch(e){} document.removeEventListener('pointerdown',unlock); },{once:true});
 
 /* ---------- dictionary data ---------- */
 let DICT=null, LOWER=null, FORMS=null, IRREG=null, SENTS=null, SENT_EXACT=null;
